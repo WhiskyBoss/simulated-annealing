@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模擬退火 Simulated Annealing</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:#14101c;color:#f0eaf8}
+header{padding:20px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:clamp(22px,5vw,34px)}h1 span{color:#ff7a59}
+.sub{color:#b3a6cc;line-height:1.6}.wrap{max-width:1100px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:#201830;border:1px solid #3a2d57;border-radius:14px;padding:16px}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:860px){.grid{grid-template-columns:1.05fr .95fr}}
+label{display:block;font-size:13px;color:#b3a6cc;margin:10px 0 4px}select,input{width:100%;padding:10px;border-radius:9px;border:1px solid #4a3a70;background:#150f24;color:#fff;font-size:15px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}button{flex:1;min-width:96px;padding:11px;border:0;border-radius:10px;background:#ff7a59;color:#2a0e04;font-weight:700;cursor:pointer;font-size:15px}
+button.alt{background:#382a58;color:#e6dcff}button:active{transform:scale(.98)}
+canvas{width:100%;height:auto;background:#0d0a16;border-radius:10px;display:block}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}@media(min-width:600px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:#150f24;border-radius:10px;padding:10px}.stat b{display:block;font-size:19px;color:#ffb59d}.stat span{font-size:12px;color:#b3a6cc}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 6px;border-bottom:1px solid #352a52;text-align:right}th:first-child,td:first-child{text-align:left}
+.legend{font-size:12px;color:#b3a6cc;line-height:1.8}code{color:#ffb59d}
+footer{max-width:1100px;margin:auto;padding:0 16px 28px;color:#8d7fb3;font-size:12px;line-height:1.7}
+</style></head><body>
+<header><h1>🔥 模擬退火 <span>Simulated Annealing</span></h1>
+<p class="sub">在崎嶇能量地形上調冷卻排程，比較接受率與逃離局部最佳的能力。變差的移動以機率 <code>exp(−ΔE/T)</code> 被接受：高溫敢探索、低溫專精修，冷卻太快就凍在局部最佳。</p></header>
+<div class="wrap">
+<div class="card"><div class="stats">
+<div class="stat"><b id="sBest">—</b><span>歷史最佳能量（越低越好）</span></div>
+<div class="stat"><b id="sCur">—</b><span>目前能量</span></div>
+<div class="stat"><b id="sTemp">—</b><span>目前溫度 T</span></div>
+<div class="stat"><b id="sAcc">—</b><span>近 500 步接受率 / 總步數</span></div>
+</div></div>
+<div class="grid">
+<div class="card"><h3>能量地形與搜尋軌跡（教學模型）</h3>
+<canvas id="cv" width="620" height="520"></canvas>
+<p class="legend">顏色＝能量（藍低、紅高）；白線＝軌跡；● 黃＝目前位置；★ 綠＝歷史最佳。定義域 x,y∈[−5,5]（Rosenbrock 為 [−2,2]）。</p>
+<canvas id="chart" width="620" height="150" style="margin-top:10px"></canvas>
+<p class="legend">上圖：歷史最佳能量（綠）與溫度（橘，縮放示意）隨步數變化。</p></div>
+<div class="card"><h3>控制</h3>
+<label>能量函數</label><select id="fn">
+<option value="rastrigin">Rastrigin（多峰，全域最佳 0 @ (0,0)）</option>
+<option value="ackley">Ackley（多峰，全域最佳 0 @ (0,0)）</option>
+<option value="rosen">Rosenbrock（狹長山谷，最佳 0 @ (1,1)）</option>
+<option value="wells">多井地形（範例）</option></select>
+<label>冷卻排程</label><select id="sched">
+<option value="geometric">幾何冷卻 T=T₀·αᵗ</option>
+<option value="linear">線性冷卻</option>
+<option value="log">對數冷卻 T=T₀/ln(2+t)（理論保證、極慢）</option>
+<option value="reheat">幾何冷卻＋停滯重加熱</option></select>
+<label>初始溫度 T₀：<span id="t0v"></span></label><input id="t0" type="range" min="0.1" max="20" step="0.1" value="5">
+<label>提議步長 σ：<span id="sgv"></span></label><input id="sigma" type="range" min="0.05" max="2" step="0.05" value="0.5">
+<label>總步數預算</label><select id="budget"><option>5000</option><option selected>20000</option><option>60000</option></select>
+<label>隨機種子（同種子可重現）</label><input id="seed" type="number" value="42">
+<div class="btns"><button id="play">▶ 開始退火</button><button id="step" class="alt">單步 ×500</button><button id="reset" class="alt">↺ 重置</button></div>
+<div class="btns"><button id="compare" class="alt">⚖ 同種子比較四種排程</button></div>
+<div id="cmp"></div>
+</div></div>
+<div class="card"><h3>原理速記</h3><p class="legend" style="font-size:14px">
+<b>Metropolis 準則</b>：ΔE≤0 必接受；ΔE&gt;0 以 exp(−ΔE/T) 接受，讓演算法能爬出局部最佳。<br>
+<b>排程取捨</b>：幾何冷卻最常用；線性後期降溫太慢／前期太快；對數冷卻有漸近全域最佳保證但實務太慢；重加熱在停滯時升溫再探索，統計上提高逃離機率但浪費預算。<br>
+<b>接受率診斷</b>：初期接受率接近 1（太熱、隨機遊走）、末期接近 0（凍結）；理想是平滑下降。用「比較」按鈕以同種子、同預算實測差異。</p></div>
+</div>
+<footer>免責聲明：本網站為非營利教育用途之教學模型／示意工具，能量函數為標準測試函數範例，結果受隨機種子與參數影響，僅供學習參考，不構成任何工程或商業決策建議。</footer>
+<script>
+"use strict";
+function mulberry32(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+var FUNCS={
+ rastrigin:{domain:5,opt:[0,0],f:function(x,y){return 20+(x*x-10*Math.cos(2*Math.PI*x))+(y*y-10*Math.cos(2*Math.PI*y));}},
+ ackley:{domain:5,opt:[0,0],f:function(x,y){return -20*Math.exp(-0.2*Math.sqrt(0.5*(x*x+y*y)))-Math.exp(0.5*(Math.cos(2*Math.PI*x)+Math.cos(2*Math.PI*y)))+Math.E+20;}},
+ rosen:{domain:2,opt:[1,1],f:function(x,y){return (1-x)*(1-x)+100*(y-x*x)*(y-x*x);}},
+ wells:{domain:5,opt:[2.2,-1.4],f:function(x,y){
+   function g(cx,cy,depth,w){var dx=x-cx,dy=y-cy;return -depth*Math.exp(-(dx*dx+dy*dy)/w);}
+   return 6+g(2.2,-1.4,6,1.2)+g(-2.6,2.0,4.5,1.6)+g(-1.5,-2.8,3.8,1.0)+g(3.0,3.0,3.2,2.0)+0.06*(x*x+y*y);}}
+};
+function energy(name,x,y){return FUNCS[name].f(x,y);}
+function acceptanceProb(dE,T){if(dE<=0)return 1;if(T<=0)return 0;return Math.exp(-dE/T);}
+function temperatureAt(schedule,t,T0,T1,total){
+ var frac=total>0?Math.min(1,t/total):1;
+ if(schedule==="linear")return T0+(T1-T0)*frac;
+ if(schedule==="log")return T0/Math.log(2+t);
+ // geometric (and base for reheat)
+ var alpha=Math.pow(T1/T0,1/Math.max(1,total));
+ return T0*Math.pow(alpha,t);
+}
+function createAnnealer(opts){
+ opts=opts||{};
+ var fn=opts.fn||"rastrigin",dom=FUNCS[fn].domain;
+ var rng=mulberry32(opts.seed==null?42:opts.seed);
+ var gauss=function(){var u=0,v=0;while(!u)u=rng();while(!v)v=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);};
+ var a={fn:fn,schedule:opts.schedule||"geometric",T0:opts.T0==null?5:opts.T0,T1:opts.T1==null?0.001:opts.T1,
+   sigma:opts.sigma==null?0.5:opts.sigma,total:opts.total||20000,t:0,accepted:0,proposed:0,
+   reheats:0,lastImprove:0,recent:[],history:[],path:[]};
+ a.x=opts.x0?opts.x0[0]:(rng()*2-1)*dom*0.9;
+ a.y=opts.x0?opts.x0[1]:(rng()*2-1)*dom*0.9;
+ a.E=energy(fn,a.x,a.y);a.best={x:a.x,y:a.y,E:a.E};a.T=a.T0;a.path.push([a.x,a.y]);
+ a.step=function(n){
+   for(var i=0;i<(n||1);i++){
+     if(a.t>=a.total)break;
+     var T=temperatureAt(a.schedule==="reheat"?"geometric":a.schedule,a.t,a.T0,a.T1,a.total);
+     if(a.schedule==="reheat"&&a.t-a.lastImprove>2500&&a.t<a.total*0.9){
+       // reheat: restart clock offset by boosting via stored boost decaying
+       a.boost=a.T0*0.5;a.lastImprove=a.t;a.reheats++;
+     }
+     if(a.boost){T+=a.boost;a.boost*=0.995;if(a.boost<1e-4)a.boost=0;}
+     a.T=T;
+     var nx=a.x+gauss()*a.sigma,ny=a.y+gauss()*a.sigma;
+     nx=Math.max(-dom,Math.min(dom,nx));ny=Math.max(-dom,Math.min(dom,ny));
+     var nE=energy(fn,nx,ny),dE=nE-a.E;
+     var ok=rng()<acceptanceProb(dE,T);
+     a.proposed++;a.recent.push(ok?1:0);if(a.recent.length>500)a.recent.shift();
+     if(ok){a.x=nx;a.y=ny;a.E=nE;a.accepted++;}
+     if(a.E<a.best.E-1e-12){a.best={x:a.x,y:a.y,E:a.E};a.lastImprove=a.t;}
+     a.t++;
+     if(a.t%20===0){a.path.push([a.x,a.y]);if(a.path.length>4000)a.path.shift();}
+     if(a.t%50===0)a.history.push({t:a.t,best:a.best.E,T:T});
+   }
+   return a;
+ };
+ a.acceptRate=function(){return a.proposed?a.accepted/a.proposed:0;};
+ a.recentRate=function(){if(!a.recent.length)return 0;return a.recent.reduce(function(s,v){return s+v;},0)/a.recent.length;};
+ a.runAll=function(){while(a.t<a.total)a.step(Math.min(1000,a.total-a.t));return a;};
+ return a;
+}
+function compareSchedules(opts){
+ return ["geometric","linear","log","reheat"].map(function(s){
+   var a=createAnnealer(Object.assign({},opts,{schedule:s})).runAll();
+   return {schedule:s,best:a.best.E,bestX:a.best.x,bestY:a.best.y,acceptRate:a.acceptRate(),reheats:a.reheats};
+ });
+}
+// ---- UI ----
+var $=function(id){return document.getElementById(id);};
+var ann=null,timer=null,bgCache={};
+function opts(){return{fn:$("fn").value,schedule:$("sched").value,T0:+$("t0").value,sigma:+$("sigma").value,
+ total:+$("budget").value,seed:+$("seed").value||0};}
+function reset(){stop();ann=createAnnealer(opts());$("cmp").innerHTML="";syncLabels();render();}
+function stop(){if(timer){clearInterval(timer);timer=null;$("play").textContent="▶ 開始退火";}}
+function syncLabels(){$("t0v").textContent=$("t0").value;$("sgv").textContent=$("sigma").value;}
+function fmt(v){return Math.abs(v)<0.001&&v!==0?v.toExponential(2):(Math.round(v*1000)/1000).toString();}
+function render(){
+ $("sBest").textContent=fmt(ann.best.E)+" @ ("+fmt(ann.best.x)+","+fmt(ann.best.y)+")";
+ $("sCur").textContent=fmt(ann.E);$("sTemp").textContent=fmt(ann.T);
+ $("sAcc").textContent=Math.round(ann.recentRate()*100)+"% / "+ann.t+(ann.reheats?"（重加熱×"+ann.reheats+"）":"");
+ draw();drawChart();
+}
+function draw(){
+ var cv=$("cv"),ctx=null;try{ctx=cv.getContext("2d");}catch(e){}if(!ctx)return;
+ var W=cv.width,H=cv.height,dom=FUNCS[ann.fn].domain;
+ var key=ann.fn;
+ if(!bgCache[key]){
+   var off=null;try{off=document.createElement("canvas");off.width=155;off.height=130;}catch(e){}
+   if(off){var octx=null;try{octx=off.getContext("2d");}catch(e){}
+     if(octx){var img=octx.createImageData(155,130),vals=[],mn=1e18,mx=-1e18;
+       for(var j=0;j<130;j++)for(var i=0;i<155;i++){var x=-dom+2*dom*i/154,y=dom-2*dom*j/129;
+         var v=Math.log1p(Math.max(0,energy(ann.fn,x,y)- (ann.fn==="wells"?0:0)));vals.push(v);mn=Math.min(mn,v);mx=Math.max(mx,v);}
+       for(var k=0;k<vals.length;k++){var f=(vals[k]-mn)/Math.max(1e-9,mx-mn);
+         img.data[k*4]=30+f*225;img.data[k*4+1]=40+Math.sin(f*Math.PI)*140;img.data[k*4+2]=160-f*140;img.data[k*4+3]=255;}
+       octx.putImageData(img,0,0);bgCache[key]=off;}}
+ }
+ ctx.clearRect(0,0,W,H);
+ if(bgCache[key]){ctx.imageSmoothingEnabled=true;ctx.drawImage(bgCache[key],0,0,W,H);}
+ var sx=function(x){return (x+dom)/(2*dom)*W;},sy=function(y){return (dom-y)/(2*dom)*H;};
+ ctx.strokeStyle="rgba(255,255,255,.75)";ctx.lineWidth=1.4;ctx.beginPath();
+ ann.path.forEach(function(p,i){i?ctx.lineTo(sx(p[0]),sy(p[1])):ctx.moveTo(sx(p[0]),sy(p[1]));});ctx.stroke();
+ ctx.fillStyle="#4ade80";ctx.font="22px system-ui";ctx.fillText("★",sx(ann.best.x)-11,sy(ann.best.y)+8);
+ ctx.fillStyle="#facc15";ctx.beginPath();ctx.arc(sx(ann.x),sy(ann.y),7,0,7);ctx.fill();
+ ctx.strokeStyle="#fff";ctx.stroke();
+}
+function drawChart(){
+ var cv=$("chart"),ctx=null;try{ctx=cv.getContext("2d");}catch(e){}if(!ctx)return;
+ var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+ if(ann.history.length<2){ctx.fillStyle="#b3a6cc";ctx.font="13px system-ui";ctx.fillText("開始退火後顯示最佳能量與溫度曲線",14,26);return;}
+ var mx=Math.max.apply(null,ann.history.map(function(h){return h.best;}));
+ var mn=Math.min.apply(null,ann.history.map(function(h){return h.best;}));
+ function line(get,color){ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();
+   ann.history.forEach(function(h,i){var x=i/(ann.history.length-1)*(W-20)+10,y=H-14-get(h)*(H-34);
+     i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();}
+ line(function(h){return mx>mn?(h.best-mn)/(mx-mn):0;},"#4ade80");
+ line(function(h){return Math.min(1,h.T/ann.T0);},"#ff7a59");
+}
+$("play").onclick=function(){
+ if(timer){stop();return;}
+ if(ann.t>=ann.total)reset();
+ $("play").textContent="⏸ 暫停";
+ timer=setInterval(function(){ann.step(400);render();if(ann.t>=ann.total)stop();},40);
+};
+$("step").onclick=function(){ann.step(500);render();};
+$("reset").onclick=reset;
+["fn","sched","budget"].forEach(function(id){$(id).onchange=reset;});
+["t0","sigma"].forEach(function(id){$(id).oninput=function(){syncLabels();};$(id).onchange=reset;});
+$("seed").onchange=reset;
+$("compare").onclick=function(){
+ var rows=compareSchedules(opts());
+ var names={geometric:"幾何",linear:"線性",log:"對數",reheat:"幾何+重加熱"};
+ $("cmp").innerHTML="<h3>排程比較（同種子、同預算實測）</h3><table><tr><th>排程</th><th>最佳能量</th><th>最佳位置</th><th>總接受率</th><th>重加熱</th></tr>"+
+  rows.map(function(r){return "<tr><td>"+names[r.schedule]+"</td><td>"+fmt(r.best)+"</td><td>("+fmt(r.bestX)+","+fmt(r.bestY)+")</td><td>"+Math.round(r.acceptRate*100)+"%</td><td>"+r.reheats+"</td></tr>";}).join("")+"</table>"+
+  '<p class="legend">單一種子的結果有隨機性；換幾個種子重跑，看哪種排程統計上較穩。</p>';
+};
+reset();
+window.__app={FUNCS:FUNCS,energy:energy,acceptanceProb:acceptanceProb,temperatureAt:temperatureAt,
+ createAnnealer:createAnnealer,compareSchedules:compareSchedules,mulberry32:mulberry32,
+ getAnnealer:function(){return ann;},reset:reset};
+</script></body></html>
